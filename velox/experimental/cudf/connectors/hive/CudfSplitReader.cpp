@@ -853,8 +853,18 @@ CudfSplitReader::RowGroupPasses CudfSplitReader::selectRowGroupPasses() {
 
   // Filter row groups using column chunk statistics
   if (readerOptions_.get_filter().has_value()) {
-    rowGroupIndices = splitReader_->filter_row_groups_with_stats(
-        rowGroupIndices, readerOptions_, stream_);
+    rowGroupIndices = [&](auto& reader) {
+      if constexpr (requires {
+                      reader.filter_row_groups_with_stats(
+                          rowGroupIndices, readerOptions_, stream_, tempMrs());
+                    }) {
+        return reader.filter_row_groups_with_stats(
+            rowGroupIndices, readerOptions_, stream_, tempMrs());
+      } else {
+        return reader.filter_row_groups_with_stats(
+            rowGroupIndices, readerOptions_, stream_);
+      }
+    }(*splitReader_);
   }
 
   const auto numRowGroups = std::accumulate(
