@@ -501,6 +501,53 @@ TEST_F(OperatorUtilsTest, gatherCopyEncoding) {
   gatherCopyTest(rowType, reversedRowType, 5, false);
 }
 
+TEST_F(OperatorUtilsTest, gatherCopyScalarFastPathAndTrailingNullSources) {
+  const std::string longStrA(32, 'a');
+  const std::string longStrB(32, 'b');
+  auto batchA = makeRowVector({
+      makeNullableFlatVector<std::string>({longStrA, "inline", std::nullopt}),
+      makeArrayVector<int32_t>({{1, 2}, {3}, {}}),
+  });
+  auto batchB = makeRowVector({
+      makeNullableFlatVector<std::string>({longStrB}),
+      makeArrayVector<int32_t>({{4, 5}}),
+  });
+  auto allNullBatch = makeRowVector({
+      makeNullableFlatVector<std::string>(
+          std::vector<std::optional<std::string>>{std::nullopt}),
+      makeArrayVector<int32_t>({{6}}),
+  });
+
+  // Leave trailing nullptr entries beyond 'count' (count = 5 < size = 8).
+  std::vector<const RowVector*> sources = {
+      batchA.get(),
+      batchA.get(),
+      batchB.get(),
+      batchA.get(),
+      allNullBatch.get(),
+      nullptr,
+      nullptr,
+      nullptr,
+  };
+  std::vector<vector_size_t> sourceIndices = {0, 1, 0, 2, 0, 0, 0, 0};
+
+  auto target = BaseVector::create<RowVector>(ROW({VARCHAR()}), 5, pool());
+  gatherCopy(target.get(), 0, 5, sources, sourceIndices, {{0, 0}});
+
+  // Verify scalarGatherCopy ran zero-copy (sharing string buffers rather than
+  // copying bytes) even though column 1 of batchA/batchB is an ARRAY.
+  const auto* targetFlat = target->childAt(0)->asFlatVector<StringView>();
+  const auto* srcFlatA = batchA->childAt(0)->asFlatVector<StringView>();
+  const auto* srcFlatB = batchB->childAt(0)->asFlatVector<StringView>();
+  ASSERT_FALSE(targetFlat->isNullAt(0));
+  EXPECT_EQ(targetFlat->valueAtFast(0).data(), srcFlatA->valueAtFast(0).data());
+  EXPECT_EQ(targetFlat->valueAtFast(1), StringView("inline"));
+  EXPECT_EQ(targetFlat->valueAtFast(2).data(), srcFlatB->valueAtFast(0).data());
+  EXPECT_TRUE(targetFlat->isNullAt(3));
+  EXPECT_TRUE(targetFlat->isNullAt(4));
+  EXPECT_EQ(targetFlat->stringBuffers().size(), 2);
+}
+
 TEST_F(OperatorUtilsTest, gatherMerge) {
   gatherMergeTest(1234, 2, 10, false);
   gatherMergeTest(1234, 2, 100, false);
