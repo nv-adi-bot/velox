@@ -27,7 +27,6 @@
 #include <cudf/utilities/error.hpp>
 #include <cudf/utilities/memory_resource.hpp>
 
-#include <rmm/device_buffer.hpp>
 #include <rmm/mr/per_device_resource.hpp>
 
 #include <cuda_runtime_api.h>
@@ -87,12 +86,14 @@ std::unique_ptr<cudf::column> makeNullableIntColumn(
     cuda::stream_ref stream,
     rmm::device_async_resource_ref mr) {
   auto size = checkedSize(valid);
-  return std::make_unique<cudf::column>(
+  auto result = cudf::make_numeric_column(
       cudf::data_type{cudf::type_id::INT32},
       size,
-      rmm::device_buffer(size * sizeof(int32_t), stream, mr),
-      makeNullMask(valid, stream, mr),
-      countNulls(valid));
+      cudf::mask_state::UNALLOCATED,
+      stream,
+      mr);
+  result->set_null_mask(makeNullMask(valid, stream, mr), countNulls(valid));
+  return result;
 }
 
 std::vector<cudf::bitmask_type> copyNullMaskToHost(
